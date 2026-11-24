@@ -26,6 +26,8 @@
 #include <stdio.h>
 #include "main.h"
 #include <stdarg.h>
+#include "nx_stm32_phy_driver.h"
+#include "lan8742.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -316,8 +318,8 @@ static VOID thread_report_entry(ULONG thread_input)
 			tx_mutex_put(&state_mutex);
 
 			/* Print without holding the state lock */
-			safe_printf("[REPORT] mode=%lu period=%lums paused=%lu\r\n",
-					snapshot.mode, snapshot.period_ms, snapshot.paused);
+//			safe_printf("[REPORT] mode=%lu period=%lums paused=%lu\r\n",
+//					snapshot.mode, snapshot.period_ms, snapshot.paused);
 		}
 	}
 }
@@ -384,5 +386,32 @@ static VOID thread_key_entry(ULONG thread_input)
 			}
 		}
 	}
+}
+
+/* Helper Function */
+void phy_dump(void)
+{
+    lan8742_Object_t *phy = (lan8742_Object_t *)nx_eth_phy_get_handle();
+    uint32_t bcr = 0;
+    uint32_t bsr = 0;
+    uint32_t id1 = 0;
+    uint32_t id2 = 0;
+    uint32_t scsr = 0;
+
+    if (phy == NULL)
+    {
+        return;
+    }
+
+    phy->IO.ReadReg(phy->DevAddr, LAN8742_BCR, &bcr);
+    phy->IO.ReadReg(phy->DevAddr, LAN8742_BSR, &bsr);
+    phy->IO.ReadReg(phy->DevAddr, LAN8742_PHYI1R, &id1);
+    phy->IO.ReadReg(phy->DevAddr, LAN8742_PHYI2R, &id2);
+    phy->IO.ReadReg(phy->DevAddr, LAN8742_PHYSCSR, &scsr);
+
+    safe_printf("[PHY] addr=%lu BCR=%04lX BSR=%04lX ID=%04lX %04lX SCSR=%04lX\r\n",
+                (unsigned long)phy->DevAddr, (unsigned long)bcr,
+                (unsigned long)bsr, (unsigned long)id1,
+                (unsigned long)id2, (unsigned long)scsr);
 }
 /* USER CODE END 1 */

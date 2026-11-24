@@ -85,7 +85,7 @@ void valueNotSetted(ULONG thread_input);
 /* USER CODE END EFP */
 
 /* USER CODE BEGIN 1 */
-
+void phy_dump(void);
 /* USER CODE END 1 */
 
 #ifdef __cplusplus

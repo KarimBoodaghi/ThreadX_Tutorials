@@ -23,7 +23,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "nx_stm32_phy_driver.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -34,6 +34,10 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 #define UDP_ECHO_PORT    5000
+
+#define LINK_THREAD_STACK_SIZE    2048
+#define LINK_THREAD_PRIORITY      (NX_APP_INSTANCE_PRIORITY + 1)
+#define LINK_POLL_PERIOD_MS       500
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -47,12 +51,15 @@ NX_PACKET_POOL NxAppPool;
 NX_IP          NetXDuoEthIpInstance;
 /* USER CODE BEGIN PV */
 NX_UDP_SOCKET UdpSocket;
+
+TX_THREAD LinkThread;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
 static VOID nx_app_thread_entry (ULONG thread_input);
 /* USER CODE BEGIN PFP */
-
+static VOID link_thread_entry(ULONG thread_input);
+void safe_printf(const char *fmt, ...);
 /* USER CODE END PFP */
 
 /**
@@ -181,6 +188,19 @@ UINT MX_NetXDuo_Init(VOID *memory_ptr)
   }
 
   /* USER CODE BEGIN MX_NetXDuo_Init */
+  if (tx_byte_allocate(byte_pool, (VOID **)&pointer,
+                       LINK_THREAD_STACK_SIZE, TX_NO_WAIT) != TX_SUCCESS)
+  {
+      return TX_POOL_ERROR;
+  }
+
+  if (tx_thread_create(&LinkThread, "link_thread", link_thread_entry, 0,
+                       pointer, LINK_THREAD_STACK_SIZE,
+                       LINK_THREAD_PRIORITY, LINK_THREAD_PRIORITY,
+                       TX_NO_TIME_SLICE, TX_AUTO_START) != TX_SUCCESS)
+  {
+      return TX_THREAD_ERROR;
+  }
   /* USER CODE END MX_NetXDuo_Init */
 
   return ret;
@@ -239,5 +259,48 @@ static VOID nx_app_thread_entry (ULONG thread_input)
 
 }
 /* USER CODE BEGIN 1 */
+void phy_dump(void);
+static VOID link_thread_entry(ULONG thread_input)
+{
+    int32_t phy_state;
+    UINT status;
+    ULONG result = 0;
+    UINT enabled = 0;
+    int32_t last_state = -100;
 
+    (void)thread_input;
+
+    while (1)
+    {
+        phy_state = nx_eth_phy_get_link_state();
+
+        /* Dump the PHY registers whenever the reported state changes */
+        if (phy_state != last_state)
+        {
+            safe_printf("[LINK] phy state = %ld\r\n", (long)phy_state);
+            phy_dump();
+            last_state = phy_state;
+        }
+
+        /* Link is up with a known speed and duplex: states 2 to 5 */
+        if ((enabled == 0) &&
+            (phy_state >= ETH_PHY_STATUS_100MBITS_FULLDUPLEX) &&
+            (phy_state <= ETH_PHY_STATUS_10MBITS_HALFDUPLEX))
+        {
+            status = nx_ip_driver_direct_command(&NetXDuoEthIpInstance,
+                                                 NX_LINK_ENABLE, &result);
+
+            safe_printf("[LINK] phy=%ld status=%u result=%lu\r\n",
+                        (long)phy_state, status, result);
+
+            if ((status == NX_SUCCESS) || (status == NX_ALREADY_ENABLED))
+            {
+                enabled = 1;
+            }
+        }
+
+        tx_thread_sleep((LINK_POLL_PERIOD_MS *
+                         TX_TIMER_TICKS_PER_SECOND) / 1000);
+    }
+}
 /* USER CODE END 1 */

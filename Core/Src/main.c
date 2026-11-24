@@ -98,7 +98,8 @@ int main(void)
   MX_UART7_Init();
   MX_ETH_Init();
   /* USER CODE BEGIN 2 */
-
+  /* Give the Ethernet PHY time to start after power-up */
+  HAL_Delay(500);
   /* USER CODE END 2 */
 
   MX_ThreadX_Init();
