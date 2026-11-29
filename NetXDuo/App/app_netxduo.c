@@ -38,6 +38,12 @@
 #define LINK_THREAD_STACK_SIZE    2048
 #define LINK_THREAD_PRIORITY      (NX_APP_INSTANCE_PRIORITY + 1)
 #define LINK_POLL_PERIOD_MS       500
+
+#define TCP_ECHO_PORT           7000
+#define TCP_THREAD_STACK_SIZE   2048
+#define TCP_THREAD_PRIORITY     (NX_APP_INSTANCE_PRIORITY + 1)
+
+#define TCP_IDLE_TIMEOUT_MS    10000
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -53,6 +59,9 @@ NX_IP          NetXDuoEthIpInstance;
 NX_UDP_SOCKET UdpSocket;
 
 TX_THREAD LinkThread;
+
+TX_THREAD TcpThread;
+NX_TCP_SOCKET TcpSocket;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -60,6 +69,8 @@ static VOID nx_app_thread_entry (ULONG thread_input);
 /* USER CODE BEGIN PFP */
 static VOID link_thread_entry(ULONG thread_input);
 void safe_printf(const char *fmt, ...);
+
+static VOID tcp_thread_entry(ULONG thread_input);
 /* USER CODE END PFP */
 
 /**
@@ -201,6 +212,20 @@ UINT MX_NetXDuo_Init(VOID *memory_ptr)
   {
       return TX_THREAD_ERROR;
   }
+
+  if (tx_byte_allocate(byte_pool, (VOID **)&pointer,
+                       TCP_THREAD_STACK_SIZE, TX_NO_WAIT) != TX_SUCCESS)
+  {
+      return TX_POOL_ERROR;
+  }
+
+  if (tx_thread_create(&TcpThread, "tcp_thread", tcp_thread_entry, 0,
+                       pointer, TCP_THREAD_STACK_SIZE,
+                       TCP_THREAD_PRIORITY, TCP_THREAD_PRIORITY,
+                       TX_NO_TIME_SLICE, TX_AUTO_START) != TX_SUCCESS)
+  {
+      return TX_THREAD_ERROR;
+  }
   /* USER CODE END MX_NetXDuo_Init */
 
   return ret;
@@ -301,6 +326,68 @@ static VOID link_thread_entry(ULONG thread_input)
 
         tx_thread_sleep((LINK_POLL_PERIOD_MS *
                          TX_TIMER_TICKS_PER_SECOND) / 1000);
+    }
+}
+
+static VOID tcp_thread_entry(ULONG thread_input)
+{
+    NX_PACKET *packet;
+    UINT status;
+    ULONG idle_ticks = (TCP_IDLE_TIMEOUT_MS * TX_TIMER_TICKS_PER_SECOND) / 1000;
+    UINT rx_status;
+
+    (void)thread_input;
+
+    /* Create the server socket with a 2048 byte receive window */
+    status = nx_tcp_socket_create(&NetXDuoEthIpInstance, &TcpSocket,
+                                  "TCP echo socket", NX_IP_NORMAL,
+                                  NX_FRAGMENT_OKAY, NX_IP_TIME_TO_LIVE,
+                                  2048, NX_NULL, NX_NULL);
+
+    if (status != NX_SUCCESS)
+    {
+        return;
+    }
+
+    /* Listen on the echo port, with a queue of 5 pending clients */
+    status = nx_tcp_server_socket_listen(&NetXDuoEthIpInstance,
+                                         TCP_ECHO_PORT, &TcpSocket,
+                                         5, NX_NULL);
+
+    if (status != NX_SUCCESS)
+    {
+        return;
+    }
+
+    while (1)
+    {
+        /* Wait for a client to connect */
+        if (nx_tcp_server_socket_accept(&TcpSocket,
+                                        NX_WAIT_FOREVER) == NX_SUCCESS)
+        {
+            /* Echo packets until the client leaves or the line is idle */
+            while ((rx_status = nx_tcp_socket_receive(&TcpSocket, &packet,
+                                                      idle_ticks)) == NX_SUCCESS)
+            {
+                if (nx_tcp_socket_send(&TcpSocket, packet,
+                                       NX_WAIT_FOREVER) != NX_SUCCESS)
+                {
+                    nx_packet_release(packet);
+                }
+            }
+
+            safe_printf("[TCP] receive ended: %u\r\n", rx_status);
+
+            status = nx_tcp_socket_disconnect(&TcpSocket, NX_APP_DEFAULT_TIMEOUT);
+            safe_printf("[TCP] disconnect: %u\r\n", status);
+
+            status = nx_tcp_server_socket_unaccept(&TcpSocket);
+            safe_printf("[TCP] unaccept: %u\r\n", status);
+
+            status = nx_tcp_server_socket_relisten(&NetXDuoEthIpInstance,
+                                                   TCP_ECHO_PORT, &TcpSocket);
+            safe_printf("[TCP] relisten: %u\r\n", status);
+        }
     }
 }
 /* USER CODE END 1 */
